@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         四万分之一 · 免费开包助手（预览版）
 // @namespace    https://github.com/TriumphHu/ani-cards-auto
-// @version      0.1.0
-// @description  自动领取免费卡包和宝箱；基础包攒满十包后使用免费连开，保留零头。
+// @version      0.1.1
+// @description  自动领取免费卡包和宝箱，支持填写名字开同名包；基础包攒满十包后免费连开，保留零头。
 // @match        https://ani.linxy.dev/*
 // @run-at       document-idle
 // @grant        none
@@ -35,7 +35,7 @@
   const number = el => Number((el?.textContent.match(/[\d,]+/)?.[0] || '0').replace(/,/g, ''));
   const total = () => number($('#homeCount'));
   const named = key => /^(past|namesake):/.test(key);
-  const eligible = (key, count) => count > 0 && !named(key) && (key !== 'base:1' || count >= 10);
+  const eligible = (key, count) => count > 0 && (!named(key) || state.name) && (key !== 'base:1' || count >= 10);
   // The main pack is a Canvas without a DOM key. Read only its saved identity;
   // all actions still use the game's buttons, and this script never writes saves.
   const currentKey = () => {
@@ -56,7 +56,9 @@
     !$('#stage')?.matches('.opening, .swapping') &&
     !$('#packWrap')?.matches('.gripped, .torn') &&
     !document.body.classList.contains('chest-collecting');
-  const state = { running: false, busy: false, opened: 0, claimed: 0, chests: 0, upgrades: 0 };
+  const state = { running: false, busy: false, opened: 0, claimed: 0, chests: 0, upgrades: 0, name: '' };
+  const namePrompt = () => visible($('#dialog')) && ready($('#dialogBody #pastInput')) &&
+    ready($('#dialogBody button[data-past]')) && named(currentKey());
   let baseline = 0;
   let controller;
   let finished = Promise.resolve();
@@ -78,17 +80,21 @@
     #ani-auto-panel button { flex:1;min-height:44px;border:0;border-radius:8px;background:#eadcff;
       color:#241c36;font:inherit;cursor:pointer; }
     #ani-auto-panel button:disabled { opacity:.45;cursor:default; }
+    #ani-auto-panel label { display:block;margin:8px 0; }
+    #ani-auto-panel input { box-sizing:border-box;width:100%;min-height:44px;margin-top:4px;
+      padding:6px 8px;border:1px solid #ffffff30;border-radius:8px;background:#fff;color:#241c36;font:inherit; }
   `;
   (document.head || document.documentElement).append(style);
   const panel = document.createElement('details');
   panel.id = 'ani-auto-panel';
   panel.open = !window.matchMedia('(max-width: 600px)').matches;
   panel.setAttribute('aria-label', '免费开包助手');
-  panel.innerHTML = '<summary>免费开包助手 <small style="display:inline">v0.1.0 预览</small></summary>' +
+  panel.innerHTML = '<summary>免费开包助手 <small style="display:inline">v0.1.1 预览</small></summary>' +
     '<div data-status role="status" aria-live="polite">准备就绪，点击开始</div><div data-counts></div>' +
+    '<label>卡包名字（可选）<input type="text" data-name maxlength="20" autocomplete="off" placeholder="同名包需包含汉字"></label>' +
     '<div class="ani-actions"><button type="button" data-start>开始</button>' +
     '<button type="button" data-stop disabled>停止</button></div>' +
-    '<small>基础包满 10 包才免费连开，零头保留。自动领取免费卡包和宝箱，名字包保留。手动操作页面时自动暂停。</small>';
+    '<small>填写名字后自动开同名之缘包和前世回忆包，留空则保留。基础包满 10 包才免费连开，零头保留。手动操作页面时自动暂停。</small>';
   document.body.append(panel);
   const status = message => {
     state.opened = Math.max(0, total() - baseline);
@@ -97,6 +103,7 @@
       `本次开 ${state.opened} 包 · 免费领取 ${state.claimed} 项 · 宝箱 ${state.chests} 次 · 升级 ${state.upgrades} 次`;
     panel.querySelector('[data-start]').disabled = state.busy;
     panel.querySelector('[data-stop]').disabled = !state.running;
+    panel.querySelector('[data-name]').disabled = state.busy;
   };
   const pause = ms => new Promise(resolve => {
     if (!state.running) return resolve();
@@ -130,7 +137,8 @@
   };
   const allowedButtons = '#homeButton, #marketButton, #levelChest, #levelDialogOk, #baseTen, #pouch, ' +
     '#againButton, #resultBack, #tenSkip, #tenBack, #tray button[data-pack], ' +
-    '#marketFree button[data-free], #baseOffer button[data-base], #marketGrid button[data-claim]';
+    '#marketFree button[data-free], #baseOffer button[data-base], #marketGrid button[data-claim], ' +
+    '#dialog #dialogBody button[data-past]';
   const click = el => {
     if (!state.running) return false;
     if (upgradePending() && el?.id !== 'levelDialogOk') return false;
@@ -149,7 +157,21 @@
       if (await wait(() => !upgradePending(), '关闭升级提示', { interruptOnUpgrade: false })) state.upgrades++;
       return;
     }
-    if (visible($('#dialog'))) throw new Error('遇到需要手动处理的弹窗，已停止。');
+    if (visible($('#dialog'))) {
+      if (!namePrompt()) throw new Error('遇到需要手动处理的弹窗，已停止。');
+      if (!state.name) throw new Error('未填写卡包名字，已停止，请填写后重试。');
+      status('填写卡包名字');
+      const input = $('#dialogBody #pastInput');
+      input.value = state.name;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+      click($('#dialogBody button[data-past]'));
+      const message = $('#pastMessage')?.textContent.trim();
+      if (visible($('#dialog')) && message) throw new Error(`${message}，已停止，请修改卡包名字后重试。`);
+      // Confirmation only closes the name prompt; the next home step tears the pack.
+      await wait(() => !visible($('#dialog')), '确认卡包名字');
+      return;
+    }
     if (visible($('#binderView')) || visible($('#trophyView'))) {
       stop('已暂停，可自由查看图鉴和奖杯');
       return;
@@ -228,11 +250,11 @@
       const key = currentKey();
       const count = number($('#pileCount'));
       if (eligible(key, count)) {
-        const batch = $('#baseTen');
+        const batch = named(key) ? null : $('#baseTen');
         if (key === 'base:1' && !await wait(() => ready(batch), '等待免费连开按钮')) return;
         status(ready(batch) ? '使用免费连开' : '打开库存卡包');
         click(ready(batch) ? batch : $('#pouch'));
-        await wait(() => visible($('#resultView')) || visible($('#gridView')), '开包结果');
+        await wait(() => visible($('#resultView')) || visible($('#gridView')) || namePrompt(), '开包结果');
         return;
       }
       const pack = [...document.querySelectorAll('#tray button[data-pack]')]
@@ -247,7 +269,7 @@
       }
       status(key === 'base:1'
         ? `基础包 ${count}/10，保留库存，等待免费卡包`
-        : '可开库存已处理，基础包零头和名字包保留，等待免费卡包');
+        : `可开库存已处理，基础包零头${state.name ? '' : '和名字包'}保留，等待免费卡包`);
       await pause(1000);
       return;
     }
@@ -277,7 +299,8 @@
     if (state.busy) return finished;
     controller = new AbortController();
     baseline = total();
-    Object.assign(state, { running: true, busy: true, opened: 0, claimed: 0, chests: 0, upgrades: 0 });
+    Object.assign(state, { running: true, busy: true, opened: 0, claimed: 0, chests: 0, upgrades: 0,
+      name: panel.querySelector('[data-name]').value.trim() });
     lastMarketCheck = 0;
     emptyMarketBadge = 0;
     status('运行中');

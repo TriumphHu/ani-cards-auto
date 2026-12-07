@@ -44,6 +44,7 @@
   const state = { current: options.current || Object.keys(inventory).find(key => inventory[key] > 0) || 'base:1', draws: options.draws || 0, chests: options.chests || 0 };
   let remainingCards = 0;
   let skipInterrupted = false;
+  let pastName = '';
   const byId = id => document.getElementById(id);
   const cardsIn = key => Number(key.split(':')[1]) || 1;
   const named = key => /^(past|namesake):/.test(key);
@@ -91,6 +92,7 @@
     events.push(`${mode}:${key}:${amount}`);
     inventory[key] -= amount;
     state.draws += amount;
+    pastName = '';
     render();
     if (mode === 'batch' || cardsIn(key) === 10) grid();
     else {
@@ -110,6 +112,18 @@
     if (id === 'homeButton') { events.push('home'); nextPack(); return; }
     if (id === 'binderButton' || id === 'trophyButton') { events.push(id); show(id === 'binderButton' ? 'binder' : 'trophy'); return; }
     if (id === 'allOpen' || id === 'tenAgain' || 'shop' in button.dataset || 'open' in button.dataset) { events.push(`forbidden:${id || Object.keys(button.dataset)[0]}`); return; }
+    if (button.matches('#dialog [data-past]')) {
+      const name = byId('pastInput').value.trim();
+      events.push(`name-submit:${state.current}:${name}`);
+      if (!name) return;
+      if (state.current.startsWith('namesake:') && !/\p{Script=Han}/u.test(name)) {
+        byId('pastMessage').textContent = '请输入带汉字的名字';
+        return;
+      }
+      pastName = name;
+      byId('dialog').close();
+      return;
+    }
     if (button.closest('#marketView')) {
       const type = 'free' in button.dataset ? 'free' : 'base' in button.dataset ? 'base' : 'claim' in button.dataset ? 'claim' : null;
       if (!type) return;
@@ -148,7 +162,13 @@
     }
     if (id === 'baseTen') { consume(Math.min(inventory[state.current], options.sameCap || 10), 'batch'); return; }
     if (id === 'pouch') {
-      if (named(state.current)) { events.push('name-prompt:' + state.current); byId('dialogTitle').textContent = '同名之缘包'; byId('dialogBody').innerHTML = '<input id="pastInput"><button data-past>确定</button>'; byId('dialog').showModal(); return; }
+      if (named(state.current) && !pastName) {
+        events.push('name-prompt:' + state.current);
+        byId('dialogTitle').textContent = state.current.startsWith('past:') ? '前世回忆包' : '同名之缘包';
+        byId('dialogBody').innerHTML = '<input id="pastInput" class="gift-input" maxlength="20" autocomplete="off" placeholder="你的名字"><button type="button" class="claim" data-past>确定</button><p id="pastMessage"></p>';
+        byId('dialog').showModal();
+        return;
+      }
       if (inventory[state.current] > 0) consume(1, 'single');
       return;
     }

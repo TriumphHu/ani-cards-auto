@@ -97,6 +97,7 @@ test('anime userscript opens existing inventory through native controls', { time
   await t.test('preserves current and tray name packs while opening ordinary inventory', async () => {
     const { context, page } = await fixture(browser, { inventory: { 'namesake:1': 2, 'past:1': 1, 'rare:1': 1 }, current: 'namesake:1' });
     try {
+      await page.locator(`${panel} [data-name]`).fill('   ');
       await start(page);
       await page.waitForFunction(() => window.fixture.inventory['rare:1'] === 0 && document.body.dataset.screen === 'home');
       await idle(page); await stop(page);
@@ -107,6 +108,88 @@ test('anime userscript opens existing inventory through native controls', { time
       assert.ok(!result.log.includes('select:past:1'));
     } finally { await context.close(); }
   });
+
+  await t.test('opens current and tray name packs with a trimmed name through the two native steps', async () => {
+    const { context, page, errors } = await fixture(browser, { inventory: { 'namesake:1': 2, 'past:1': 1, 'base:1': 9 }, current: 'namesake:1' });
+    try {
+      assert.equal(await page.locator(`${panel} [data-name]`).count(), 1);
+      await page.locator(`${panel} [data-name]`).fill('  张三  ');
+      await start(page);
+      assert.equal(await page.locator(`${panel} [data-name]`).isDisabled(), true);
+      await page.waitForFunction(() => window.fixture.inventory['namesake:1'] === 0 && window.fixture.inventory['past:1'] === 0 && document.body.dataset.screen === 'home');
+      await stop(page);
+      const log = await events(page);
+      assert.deepEqual(log.filter(value => value.startsWith('name-submit:')), ['name-submit:namesake:1:张三', 'name-submit:namesake:1:张三', 'name-submit:past:1:张三']);
+      assert.deepEqual(log.filter(value => /^(single|batch):/.test(value)), ['single:namesake:1:1', 'single:namesake:1:1', 'single:past:1:1']);
+      assert.equal(await page.evaluate(() => window.fixture.inventory['base:1']), 9);
+      assert.equal(await page.locator(`${panel} [data-name]`).isDisabled(), false);
+      assert.ok(!log.some(value => value.startsWith('forbidden:')));
+      assert.deepEqual(errors, []);
+    } finally { await context.close(); }
+  });
+
+  await t.test('accepts a non-Han name for a past-life pack', async () => {
+    const { context, page } = await fixture(browser, { inventory: { 'past:1': 1 } });
+    try {
+      await page.locator(`${panel} [data-name]`).fill('Alice');
+      await start(page);
+      await page.waitForFunction(() => window.fixture.inventory['past:1'] === 0 && document.body.dataset.screen === 'home');
+      await stop(page);
+      assert.ok((await events(page)).includes('name-submit:past:1:Alice'));
+    } finally { await context.close(); }
+  });
+
+  await t.test('stops on an invalid namesake name without consuming inventory or repeatedly submitting', async () => {
+    const { context, page, errors } = await fixture(browser, { inventory: { 'namesake:1': 2 } });
+    try {
+      await page.locator(`${panel} [data-name]`).fill('Alice');
+      await start(page);
+      await page.waitForFunction(() => !window.aniAuto.state.running && !window.aniAuto.state.busy);
+      const log = await events(page);
+      assert.equal(await page.evaluate(() => window.fixture.inventory['namesake:1']), 2);
+      assert.ok(!log.some(value => /^(single|batch):/.test(value)));
+      assert.ok(log.filter(value => value.startsWith('name-submit:')).length <= 1);
+      assert.match(await page.locator(`${panel} [data-status]`).textContent(), /汉字|名字/);
+      await page.waitForTimeout(400);
+      assert.deepEqual(await events(page), log);
+      assert.deepEqual(errors, []);
+    } finally { await context.close(); }
+  });
+
+  await t.test('continues an already open native name dialog after starting', async () => {
+    const { context, page } = await fixture(browser, { inventory: { 'past:1': 1 } });
+    try {
+      await page.locator(`${panel} [data-name]`).fill('李四');
+      await page.locator('#pouch').click();
+      assert.equal(await page.locator('#dialog').evaluate(element => element.open), true);
+      await page.evaluate(() => { window.aniAuto.start(); });
+      await page.waitForFunction(() => window.fixture.inventory['past:1'] === 0 && document.body.dataset.screen === 'home');
+      await stop(page);
+      const log = await events(page);
+      assert.equal(log.filter(value => value === 'name-prompt:past:1').length, 1);
+      assert.ok(log.includes('name-submit:past:1:李四'));
+    } finally { await context.close(); }
+  });
+
+  for (const manual of [false, true]) {
+    await t.test(`${manual ? 'pauses on manual input in' : 'stops during'} a native name dialog before submitting`, async () => {
+      const { context, page } = await fixture(browser, { inventory: { 'namesake:1': 2 } });
+      try {
+        await page.locator(`${panel} [data-name]`).fill('张三');
+        await start(page);
+        await page.waitForFunction(() => window.fixture.events.includes('name-prompt:namesake:1'));
+        if (manual) await page.locator('#pastInput').click();
+        else await page.evaluate(() => window.aniAuto.stop());
+        await page.waitForFunction(() => !window.aniAuto.state.running && !window.aniAuto.state.busy);
+        const log = await events(page);
+        assert.equal(await page.evaluate(() => window.fixture.inventory['namesake:1']), 2);
+        assert.ok(!log.some(value => /^(name-submit|single|batch):/.test(value)));
+        await page.waitForTimeout(400);
+        assert.deepEqual(await events(page), log);
+        if (manual) assert.match(await page.locator(`${panel} [data-status]`).textContent(), /手动/);
+      } finally { await context.close(); }
+    });
+  }
 
   await t.test('claims free resources and chests while leaving shop and all-open controls untouched', async () => {
     const { context, page } = await fixture(browser, { inventory: { 'base:1': 9 }, free: ['free', 'base', 'claim'], chests: 1 });
@@ -217,15 +300,17 @@ test('anime userscript opens existing inventory through native controls', { time
   await t.test('stops at an unknown modal without clicking or altering it', async () => {
     const { context, page } = await fixture(browser, { inventory: { 'base:1': 12 } });
     try {
+      await page.locator(`${panel} [data-name]`).fill('张三');
       await page.evaluate(() => {
         document.querySelector('#dialogTitle').textContent = '需要人工确认';
-        document.querySelector('#dialogBody').innerHTML = '<button id="unknownConfirm">确认购买</button>';
+        document.querySelector('#dialogBody').innerHTML = '<input type="search" id="unknownSearch" value="原有搜索"><button id="unknownConfirm">确认购买</button>';
         document.querySelector('#dialog').showModal();
       });
       // A native modal blocks pointer access to the assistant panel, so start through its public interface.
       await page.evaluate(() => { window.aniAuto.start(); });
       await page.waitForFunction(() => !window.aniAuto.state.running && !window.aniAuto.state.busy);
       assert.equal(await page.locator('#dialog').evaluate(element => element.open), true);
+      assert.equal(await page.locator('#unknownSearch').inputValue(), '原有搜索');
       assert.equal(await page.evaluate(() => window.fixture.inventory['base:1']), 12);
       assert.deepEqual(await events(page), []);
       assert.match(await page.locator(`${panel} [data-status]`).textContent(), /弹窗/);
