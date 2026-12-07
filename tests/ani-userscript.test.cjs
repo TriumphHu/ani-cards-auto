@@ -7,8 +7,8 @@ const { chromium } = require('playwright');
 const script = path.resolve(__dirname, '../userscript/ani-helper.user.js');
 const panel = '#ani-auto-panel';
 
-async function fixture(browser, options = {}) {
-  const context = await browser.newContext();
+async function fixture(browser, options = {}, contextOptions = {}) {
+  const context = await browser.newContext(contextOptions);
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
@@ -16,6 +16,13 @@ async function fixture(browser, options = {}) {
   const html = await fs.readFile(path.join(__dirname, 'fixtures/ani.html'), 'utf8');
   await page.route('https://ani.linxy.dev/**', route => route.fulfill({ contentType: 'text/html', body: html }));
   await page.goto('https://ani.linxy.dev/');
+  if (contextOptions.isMobile) await page.evaluate(() => {
+    const viewport = document.createElement('meta');
+    viewport.name = 'viewport';
+    viewport.content = 'width=device-width, initial-scale=1';
+    document.head.append(viewport);
+    document.body.style.minHeight = '2400px';
+  });
   await page.addScriptTag({ path: script });
   return { context, page, errors };
 }
@@ -38,6 +45,92 @@ async function idle(page) {
 }
 
 async function events(page) { return page.evaluate(() => window.fixture.events); }
+
+test('anime userscript supports mobile panel dragging', { timeout: 30_000 }, async t => {
+  const browser = await chromium.launch({ channel: 'chrome', headless: true });
+  t.after(() => browser.close());
+  const mobile = { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true };
+  const inside = page => page.waitForFunction(() => {
+    const rect = document.querySelector('#ani-auto-panel').getBoundingClientRect();
+    return rect.left >= -0.5 && rect.top >= -0.5 && rect.right <= innerWidth + 0.5 && rect.bottom <= innerHeight + 0.5;
+  }, undefined, { timeout: 3000 });
+  const dragTo = async (page, client, x, y) => {
+    const rect = await page.locator(`${panel} summary`).boundingBox();
+    const start = { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+    await client.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ ...start, id: 1 }] });
+    for (let step = 1; step <= 5; step++) {
+      await client.send('Input.dispatchTouchEvent', {
+        type: 'touchMove', touchPoints: [{ id: 1, x: start.x + (x - start.x) * step / 5, y: start.y + (y - start.y) * step / 5 }]
+      });
+    }
+    await client.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  };
+
+  await t.test('real touch moves the title without toggling and keeps controls reachable after expansion and resize', async () => {
+    const { context, page, errors } = await fixture(browser, {}, mobile);
+    try {
+      const client = await context.newCDPSession(page);
+      const summary = page.locator(`${panel} summary`);
+      assert.equal(await page.locator(panel).evaluate(element => element.open), false);
+      const before = await page.locator(panel).boundingBox();
+      await dragTo(page, client, 40, 450);
+      const after = await page.locator(panel).boundingBox();
+      assert.ok(Math.abs(after.x - before.x) > 20 || Math.abs(after.y - before.y) > 20, 'a real touch drag must move the panel');
+      assert.equal(await page.locator(panel).evaluate(element => element.open), false, 'dragging must not expand the panel');
+      assert.equal(await page.evaluate(() => scrollY), 0, 'dragging the handle must not scroll the page');
+      for (const [x, y] of [[1, 1], [389, 843]]) {
+        await dragTo(page, client, x, y);
+        await inside(page);
+      }
+      await summary.tap();
+      assert.equal(await page.locator(panel).evaluate(element => element.open), true, 'a tap must expand after dragging');
+      await inside(page);
+      await page.setViewportSize({ width: 320, height: 568 });
+      await inside(page);
+      await page.locator(`${panel} [data-name]`).fill('手机测试');
+      for (const selector of ['[data-name]', '[data-start]', '[data-stop]']) {
+        const rect = await page.locator(`${panel} ${selector}`).boundingBox();
+        assert.ok(rect && rect.x >= 0 && rect.y >= 0 && rect.x + rect.width <= 320.5 && rect.y + rect.height <= 568.5, `${selector} must remain reachable`);
+      }
+      await summary.tap();
+      assert.equal(await page.locator(panel).evaluate(element => element.open), false, 'a tap must still collapse');
+      assert.deepEqual(await events(page), []);
+      assert.deepEqual(errors, []);
+    } finally { await context.close(); }
+  });
+
+  await t.test('dragging an open running panel does not pause or click game controls', async () => {
+    const { context, page, errors } = await fixture(browser, { inventory: { 'base:1': 0 } }, mobile);
+    try {
+      await start(page);
+      await idle(page);
+      const client = await context.newCDPSession(page);
+      const log = await events(page);
+      const before = await page.locator(panel).boundingBox();
+      await dragTo(page, client, 30, 500);
+      const after = await page.locator(panel).boundingBox();
+      assert.ok(Math.abs(after.x - before.x) > 20 || Math.abs(after.y - before.y) > 20, 'the running panel must move');
+      assert.equal(await page.locator(panel).evaluate(element => element.open), true, 'dragging must not collapse the panel');
+      assert.equal(await page.evaluate(() => window.aniAuto.state.running), true);
+      assert.deepEqual(await events(page), log, 'dragging must not trigger the game');
+      await inside(page);
+      await stop(page);
+      assert.deepEqual(errors, []);
+    } finally { await context.close(); }
+  });
+
+  await t.test('desktop title clicks still collapse and expand the panel', async () => {
+    const { context, page } = await fixture(browser);
+    try {
+      assert.equal(await page.locator(panel).evaluate(element => element.open), true);
+      await page.locator(`${panel} summary`).click();
+      assert.equal(await page.locator(panel).evaluate(element => element.open), false);
+      await page.locator(`${panel} summary`).click();
+      assert.equal(await page.locator(panel).evaluate(element => element.open), true);
+      assert.deepEqual(await events(page), []);
+    } finally { await context.close(); }
+  });
+});
 
 test('anime userscript opens existing inventory through native controls', { timeout: 120_000 }, async t => {
   const browser = await chromium.launch({ channel: 'chrome', headless: true });

@@ -1,6 +1,6 @@
 {
   "name": "ani-cards-auto",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "private": true,
   "description": "四万分之一免费开包助手 Tampermonkey 用户脚本",
   "scripts": {

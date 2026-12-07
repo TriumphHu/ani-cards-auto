@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         四万分之一 · 免费开包助手（预览版）
 // @namespace    https://github.com/TriumphHu/ani-cards-auto
-// @version      0.1.1
+// @version      0.1.2
 // @description  自动领取免费卡包和宝箱，支持填写名字开同名包；基础包攒满十包后免费连开，保留零头。
 // @match        https://ani.linxy.dev/*
 // @run-at       document-idle
@@ -83,19 +83,72 @@
     #ani-auto-panel label { display:block;margin:8px 0; }
     #ani-auto-panel input { box-sizing:border-box;width:100%;min-height:44px;margin-top:4px;
       padding:6px 8px;border:1px solid #ffffff30;border-radius:8px;background:#fff;color:#241c36;font:inherit; }
+    @media (max-width: 600px) {
+      #ani-auto-panel[data-dragged] { top:var(--ani-panel-top);left:var(--ani-panel-left);right:auto; }
+      #ani-auto-panel summary { min-height:44px;line-height:44px;touch-action:none;user-select:none;cursor:grab; }
+      #ani-auto-panel input { font-size:16px; }
+    }
   `;
   (document.head || document.documentElement).append(style);
   const panel = document.createElement('details');
   panel.id = 'ani-auto-panel';
   panel.open = !window.matchMedia('(max-width: 600px)').matches;
   panel.setAttribute('aria-label', '免费开包助手');
-  panel.innerHTML = '<summary>免费开包助手 <small style="display:inline">v0.1.1 预览</small></summary>' +
+  panel.innerHTML = '<summary>免费开包助手 <small style="display:inline">v0.1.2 预览</small></summary>' +
     '<div data-status role="status" aria-live="polite">准备就绪，点击开始</div><div data-counts></div>' +
     '<label>卡包名字（可选）<input type="text" data-name maxlength="20" autocomplete="off" placeholder="同名包需包含汉字"></label>' +
     '<div class="ani-actions"><button type="button" data-start>开始</button>' +
     '<button type="button" data-stop disabled>停止</button></div>' +
-    '<small>填写名字后自动开同名之缘包和前世回忆包，留空则保留。基础包满 10 包才免费连开，零头保留。手动操作页面时自动暂停。</small>';
+    '<small>手机可拖动标题调整位置。填写名字后自动开同名之缘包和前世回忆包，留空则保留。基础包满 10 包才免费连开，零头保留。手动操作页面时自动暂停。</small>';
   document.body.append(panel);
+  const handle = panel.querySelector('summary');
+  const mobilePanel = window.matchMedia('(max-width: 600px)');
+  let drag = null;
+  let suppressClick = false;
+  const clampPanel = (left, top) => {
+    if (!mobilePanel.matches || !panel.hasAttribute('data-dragged')) return;
+    const rect = panel.getBoundingClientRect();
+    panel.style.setProperty('--ani-panel-left',
+      `${Math.max(0, Math.min(left ?? rect.left, window.innerWidth - rect.width))}px`);
+    panel.style.setProperty('--ani-panel-top',
+      `${Math.max(0, Math.min(top ?? rect.top, window.innerHeight - rect.height))}px`);
+  };
+  handle.addEventListener('pointerdown', event => {
+    if (!mobilePanel.matches || !event.isPrimary || event.button !== 0) return;
+    const rect = panel.getBoundingClientRect();
+    suppressClick = false;
+    drag = { id: event.pointerId, x: event.clientX, y: event.clientY,
+      left: rect.left, top: rect.top, moved: false };
+    handle.setPointerCapture(event.pointerId);
+  });
+  handle.addEventListener('pointermove', event => {
+    if (!mobilePanel.matches || !drag || drag.id !== event.pointerId) return;
+    const dx = event.clientX - drag.x, dy = event.clientY - drag.y;
+    if (!drag.moved && Math.hypot(dx, dy) <= 6) return;
+    drag.moved = true;
+    event.preventDefault();
+    panel.setAttribute('data-dragged', '');
+    clampPanel(drag.left + dx, drag.top + dy);
+  });
+  const finishDrag = event => {
+    if (!drag || drag.id !== event.pointerId) return;
+    suppressClick = event.type === 'pointerup' || drag.moved;
+    // Touch browsers can omit the compatibility click after a drag.
+    if (event.type === 'pointerup' && !drag.moved) panel.open = !panel.open;
+    drag = null;
+    if (handle.hasPointerCapture(event.pointerId)) handle.releasePointerCapture(event.pointerId);
+  };
+  handle.addEventListener('pointerup', finishDrag);
+  handle.addEventListener('pointercancel', finishDrag);
+  handle.addEventListener('lostpointercapture', finishDrag);
+  handle.addEventListener('click', event => {
+    if (!mobilePanel.matches || !suppressClick || event.detail === 0) return;
+    suppressClick = false;
+    event.preventDefault();
+    event.stopPropagation();
+  }, true);
+  panel.addEventListener('toggle', () => clampPanel());
+  window.addEventListener('resize', () => clampPanel());
   const status = message => {
     state.opened = Math.max(0, total() - baseline);
     panel.querySelector('[data-status]').textContent = message;
