@@ -1,0 +1,13 @@
+{
+  "name": "ani-cards-auto",
+  "version": "0.1.0",
+  "private": true,
+  "description": "四万分之一免费开包助手 Tampermonkey 用户脚本",
+  "scripts": {
+    "check": "node --check userscript/ani-helper.user.js",
+    "test": "node --test tests/ani-userscript.test.cjs"
+  },
+  "devDependencies": {
+    "playwright": "1.62.1"
+  }
+}

@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<title>Anime archive opener fixture</title>
+<style>[hidden] { display: none !important; } button { min-height: 32px; }</style>
+<body data-screen="home">
+<section id="homeView">
+  <button id="levelChest">宝箱 <b id="chestBadge">0</b></button>
+  <div id="stage"><div id="packWrap"><button id="pouch"><canvas id="pack3d"></canvas>撕开</button></div></div>
+  <b id="pileCount">×0</b><button id="baseTen" hidden>十连</button>
+  <button id="allOpen">全开</button><button id="tenMode" hidden>逐张</button>
+  <div id="trayWrap"><div id="tray"></div></div>
+</section>
+<section id="marketView" hidden>
+  <div id="marketFree"><button data-free disabled>已领取</button></div>
+  <div id="baseOffer"><button data-base disabled>已领取</button></div>
+  <div id="marketGrid"><button data-claim="0" disabled>已领取</button></div>
+  <div id="marketShop"><button data-shop="random">随机十连 100 星辰</button><button data-open="picker">自选单抽</button></div>
+</section>
+<section id="gridView" hidden>
+  <h2 id="tenTitle">十连</h2><div id="tenCards"></div>
+  <button id="tenSkip">跳过</button><button id="tenBack">返回开包</button>
+  <button id="tenAgain"><span id="tenAgainLabel">再来十连 100 星辰</span></button>
+</section>
+<section id="resultView" hidden>
+  <div id="cardStage"><div id="personCard"></div></div>
+  <div class="cta-row"><button id="againButton"><span id="againLabel">下一包</span></button></div>
+  <button id="resultBack" style="visibility:hidden">返回开包</button>
+</section>
+<section id="binderView" hidden></section><section id="trophyView" hidden></section>
+<dialog id="dialog"><h2 id="dialogTitle"></h2><div id="dialogBody"></div></dialog>
+<div id="levelDialog" hidden><div id="levelDialogBody"><button id="levelDialogOk">太棒了！</button></div></div>
+<nav id="sharedDock"><button id="homeButton">主页</button><button id="marketButton">市场</button><button id="binderButton">图鉴</button><button id="trophyButton">奖杯</button></nav>
+<p id="homeCount"></p>
+<script>
+(() => {
+  const options = window.fixtureOptions || {};
+  if (options.loadingDelay) {
+    document.documentElement.classList.add('anime-loading');
+    setTimeout(() => { document.documentElement.classList.remove('anime-loading'); events.push('loaded'); }, options.loadingDelay);
+  }
+  const inventory = { ...(options.inventory || { 'base:1': 0 }) };
+  const events = [];
+  const state = { current: options.current || Object.keys(inventory).find(key => inventory[key] > 0) || 'base:1', draws: options.draws || 0, chests: options.chests || 0 };
+  let remainingCards = 0;
+  let skipInterrupted = false;
+  const byId = id => document.getElementById(id);
+  const cardsIn = key => Number(key.split(':')[1]) || 1;
+  const named = key => /^(past|namesake):/.test(key);
+  const label = key => key === 'base:1' ? '基础包' : named(key) ? '同名之缘包' : '稀有包';
+  const format = value => value.toLocaleString('zh-CN');
+  function store() {
+    localStorage.setItem('anime-archive-1', JSON.stringify({ currentPack: state.current, packs: inventory, draws: state.draws, level: { lv: 1 } }));
+  }
+  function show(view) {
+    for (const name of ['home', 'market', 'grid', 'result', 'binder', 'trophy']) byId(`${name}View`).hidden = name !== view;
+    document.body.dataset.screen = view;
+  }
+  function render() {
+    store();
+    const count = inventory[state.current] || 0;
+    byId('pileCount').textContent = '×' + format(count);
+    byId('stage').classList.toggle('no-packs', count < 1);
+    byId('homeCount').innerHTML = `已开启 <strong>${format(state.draws)}</strong> 包<span class="home-stardust"><b data-stardust>9,999</b> 星辰</span>`;
+    byId('chestBadge').textContent = state.chests;
+    byId('chestBadge').hidden = !state.chests;
+    byId('baseTen').hidden = count < 10 || cardsIn(state.current) >= 10 || named(state.current);
+    const batch = Math.min(count, options.sameCap || 10);
+    byId('baseTen').textContent = batch === 10 ? '十连' : batch + '连';
+    byId('baseTen').setAttribute('aria-label', `${label(state.current)}${batch}连，一次开 ${batch} 包`);
+    byId('tray').innerHTML = Object.entries(inventory).filter(([key, amount]) => key !== state.current && amount > 0)
+      .map(([key, amount]) => `<button data-pack="${key}" aria-label="${label(key)} ${cardsIn(key)}张"><canvas data-mini="${key}"></canvas><b class="tray-count">×${format(amount)}</b></button>`).join('');
+    byId('tenMode').hidden = cardsIn(state.current) !== 10 || !count;
+  }
+  function nextPack() {
+    if (!inventory[state.current]) state.current = Object.keys(inventory).find(key => inventory[key] > 0) || 'base:1';
+    render();
+    show('home');
+  }
+  function upgrade() { byId('levelDialog').hidden = false; events.push('upgrade:shown'); }
+  function grid() {
+    byId('tenSkip').hidden = false;
+    byId('gridView').classList.remove('ten-done');
+    byId('tenCards').innerHTML = '<button data-ten="0">未翻开</button>';
+    show('grid');
+    if (options.upgradeOnGrid) upgrade();
+  }
+  function consume(amount, mode) {
+    const key = state.current;
+    if (amount > (inventory[key] || 0)) throw new Error('Fixture cannot open missing inventory');
+    events.push(`${mode}:${key}:${amount}`);
+    inventory[key] -= amount;
+    state.draws += amount;
+    render();
+    if (mode === 'batch' || cardsIn(key) === 10) grid();
+    else {
+      remainingCards = cardsIn(key);
+      byId('personCard').textContent = `卡片 ${state.draws}:1`;
+      byId('againLabel').textContent = remainingCards > 1 ? '下一张' : '下一包';
+      show('result');
+    }
+  }
+  document.addEventListener('click', event => {
+    const button = event.target.closest('button');
+    if (!button || button.disabled) return;
+    const id = button.id;
+    if (id === 'levelDialogOk') { events.push('upgrade:closed'); byId('levelDialog').hidden = true; return; }
+    if (!byId('levelDialog').hidden && !button.closest('#ani-auto-panel')) { events.push(`blocked:${id}`); return; }
+    if (id === 'marketButton') { events.push('market'); show('market'); return; }
+    if (id === 'homeButton') { events.push('home'); nextPack(); return; }
+    if (id === 'binderButton' || id === 'trophyButton') { events.push(id); show(id === 'binderButton' ? 'binder' : 'trophy'); return; }
+    if (id === 'allOpen' || id === 'tenAgain' || 'shop' in button.dataset || 'open' in button.dataset) { events.push(`forbidden:${id || Object.keys(button.dataset)[0]}`); return; }
+    if (button.closest('#marketView')) {
+      const type = 'free' in button.dataset ? 'free' : 'base' in button.dataset ? 'base' : 'claim' in button.dataset ? 'claim' : null;
+      if (!type) return;
+      events.push('claim:' + type);
+      const key = options.gifts?.[type]?.key || (type === 'base' ? 'base:1' : 'rare:1');
+      inventory[key] = (inventory[key] || 0) + (options.gifts?.[type]?.amount || 1);
+      button.disabled = true; button.textContent = '已领取'; render(); return;
+    }
+    if (id === 'levelChest') {
+      if (!state.chests) return;
+      const count = state.chests;
+      events.push('chest'); state.chests = 0;
+      const key = options.chestGift || 'rare:1';
+      if (options.chestInterval) {
+        document.body.classList.add('chest-collecting');
+        byId('levelChest').setAttribute('aria-busy', 'true');
+        let delivered = 0;
+        const timer = setInterval(() => {
+          inventory[key] = (inventory[key] || 0) + 1;
+          events.push('chestDelivery');
+          render();
+          if (++delivered === count) {
+            clearInterval(timer);
+            document.body.classList.remove('chest-collecting');
+            byId('levelChest').removeAttribute('aria-busy');
+          }
+        }, options.chestInterval);
+      } else inventory[key] = (inventory[key] || 0) + count;
+      render(); return;
+    }
+    if (button.closest('#tray')) {
+      events.push('select:' + button.dataset.pack); state.current = button.dataset.pack; render();
+      byId('stage').classList.add('swapping');
+      setTimeout(() => byId('stage').classList.remove('swapping'), options.swapDelay || 30);
+      return;
+    }
+    if (id === 'baseTen') { consume(Math.min(inventory[state.current], options.sameCap || 10), 'batch'); return; }
+    if (id === 'pouch') {
+      if (named(state.current)) { events.push('name-prompt:' + state.current); byId('dialogTitle').textContent = '同名之缘包'; byId('dialogBody').innerHTML = '<input id="pastInput"><button data-past>确定</button>'; byId('dialog').showModal(); return; }
+      if (inventory[state.current] > 0) consume(1, 'single');
+      return;
+    }
+    if (id === 'againButton') {
+      events.push('again'); remainingCards--;
+      if (!remainingCards) nextPack();
+      else { byId('personCard').textContent = `卡片 ${state.draws}:${cardsIn(state.current) - remainingCards + 1}`; byId('againLabel').textContent = remainingCards > 1 ? '下一张' : '下一包'; }
+      return;
+    }
+    if (id === 'resultBack') { events.push('resultBack'); nextPack(); return; }
+    if (id === 'tenSkip') {
+      events.push('skip');
+      if (options.upgradeOnSkip && !skipInterrupted) { skipInterrupted = true; upgrade(); return; }
+      byId('tenSkip').hidden = true; byId('gridView').classList.add('ten-done'); byId('tenCards').textContent = '稀有卡片'; return;
+    }
+    if (id === 'tenBack') { events.push('gridBack'); nextPack(); }
+  });
+  for (const type of options.free || []) {
+    const button = document.querySelector(`[data-${type}]`);
+    button.disabled = false;
+    button.innerHTML = type === 'claim' ? '领取' : '免费领取<i class="entry-badge">1</i>';
+  }
+  window.fixture = { inventory, events, state, render, show, upgrade };
+  render();
+})();
+</script>
+</body>
+</html>
