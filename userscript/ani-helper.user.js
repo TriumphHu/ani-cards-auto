@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         四万分之一 · 免费开包助手（预览版）
 // @namespace    https://github.com/TriumphHu/ani-cards-auto
-// @version      0.2.1
+// @version      0.2.2
 // @description  自动领取免费卡包和宝箱，支持名字包和基础包免费连开；可单独确认批量兑换未拥有卡。
 // @match        https://ani.linxy.dev/*
 // @run-at       document-idle
@@ -107,7 +107,7 @@
   panel.id = 'ani-auto-panel';
   panel.open = !window.matchMedia('(max-width: 600px)').matches;
   panel.setAttribute('aria-label', '免费开包助手');
-  panel.innerHTML = '<summary><span data-mini-title>助手</span><span data-full-title>免费开包助手 <small style="display:inline">v0.2.1 预览</small></span></summary>' +
+  panel.innerHTML = '<summary><span data-mini-title>助手</span><span data-full-title>免费开包助手 <small style="display:inline">v0.2.2 预览</small></span></summary>' +
     '<div data-status role="status" aria-live="polite">准备就绪，点击开始</div><div data-counts></div>' +
     '<label>卡包名字（可选）<input type="text" data-name maxlength="20" autocomplete="off" placeholder="同名包需包含汉字"></label>' +
     '<div class="ani-actions"><button type="button" data-start>开始</button>' +
@@ -122,6 +122,7 @@
   const handle = panel.querySelector('summary');
   const mobilePanel = window.matchMedia('(max-width: 600px)');
   let drag = null;
+  let touchTap = false;
   let suppressClick = false;
   const clampPanel = (left, top) => {
     if (!mobilePanel.matches || !panel.hasAttribute('data-dragged')) return;
@@ -134,6 +135,7 @@
   handle.addEventListener('pointerdown', event => {
     if (!mobilePanel.matches || !event.isPrimary || event.button !== 0) return;
     const rect = panel.getBoundingClientRect();
+    touchTap = false;
     suppressClick = false;
     drag = { id: event.pointerId, x: event.clientX, y: event.clientY,
       left: rect.left, top: rect.top, moved: false };
@@ -150,15 +152,21 @@
   });
   const finishDrag = event => {
     if (!drag || drag.id !== event.pointerId) return;
-    suppressClick = event.type === 'pointerup' || drag.moved;
-    // Touch browsers can omit the compatibility click after a drag.
-    if (event.type === 'pointerup' && !drag.moved) panel.open = !panel.open;
+    touchTap = event.type === 'pointerup' && event.pointerType === 'touch' && !drag.moved;
+    suppressClick = drag.moved;
     drag = null;
     if (handle.hasPointerCapture(event.pointerId)) handle.releasePointerCapture(event.pointerId);
   };
   handle.addEventListener('pointerup', finishDrag);
   handle.addEventListener('pointercancel', finishDrag);
   handle.addEventListener('lostpointercapture', finishDrag);
+  handle.addEventListener('touchend', event => {
+    if (!mobilePanel.matches) return;
+    // Cancel the compatibility click before resizing can expose the game beneath it.
+    event.preventDefault();
+    if (touchTap) panel.open = !panel.open;
+    touchTap = false;
+  }, { passive: false });
   handle.addEventListener('click', event => {
     if (!mobilePanel.matches || !suppressClick || event.detail === 0) return;
     suppressClick = false;

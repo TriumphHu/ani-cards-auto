@@ -148,6 +148,57 @@ test('anime userscript supports mobile panel dragging', { timeout: 30_000 }, asy
   });
 });
 
+test('real mobile title taps preserve automatic work and outside taps still pause', { timeout: 15_000 }, async t => {
+  const browser = await chromium.launch({ channel: 'chrome', headless: true });
+  t.after(() => browser.close());
+  const { context, page, errors } = await fixture(browser, { chests: 1, chestInterval: 1500 }, {
+    viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true
+  });
+  try {
+    const summary = page.locator(`${panel} summary`);
+    await summary.tap();
+    await page.locator(`${panel} [data-start]`).tap();
+    await page.waitForFunction(() => window.fixture.events.includes('chest'));
+    await page.evaluate(() => {
+      window.titleTouchTrace = [];
+      for (const type of ['pointerdown', 'pointerup', 'click']) document.addEventListener(type, event => {
+        window.titleTouchTrace.push({
+          type, target: event.target.tagName + '#' + event.target.id, trusted: event.isTrusted,
+          inside: document.querySelector('#ani-auto-panel').contains(event.target), running: window.aniAuto.state.running
+        });
+      }, true);
+    });
+    await summary.tap();
+    assert.equal(await page.locator(panel).evaluate(element => element.open), false);
+    assert.equal(await page.evaluate(() => window.aniAuto.state.running), true,
+      JSON.stringify(await page.evaluate(() => ({ trace: window.titleTouchTrace,
+        status: document.querySelector('#ani-auto-panel [data-status]').textContent }))));
+    assert.ok(await page.evaluate(() => window.titleTouchTrace.every(event => event.inside)),
+      'title touches must not pass through to the game');
+    await page.waitForFunction(() => window.fixture.events.includes('single:rare:1:1') &&
+      document.body.dataset.screen === 'home');
+    assert.equal(await page.evaluate(() => window.aniAuto.state.running), true, 'automatic opening must continue after the delayed chest delivery');
+    const log = await events(page);
+    await summary.tap();
+    assert.equal(await page.locator(panel).evaluate(element => element.open), true);
+    assert.equal(await page.evaluate(() => window.aniAuto.state.running), true, 'expanding the running panel must not pause');
+    const client = await context.newCDPSession(page);
+    const rect = await summary.boundingBox();
+    await client.send('Input.dispatchTouchEvent', {
+      type: 'touchStart', touchPoints: [{ id: 1, x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 }]
+    });
+    await client.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ id: 1, x: 130, y: 450 }] });
+    await client.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    assert.equal(await page.locator(panel).evaluate(element => element.open), true);
+    assert.equal(await page.evaluate(() => window.aniAuto.state.running), true, 'dragging the running panel must not pause');
+    assert.deepEqual(await events(page), log, 'title touches must not click the underlying game');
+    await page.touchscreen.tap(385, 830);
+    await page.waitForFunction(() => !window.aniAuto.state.running && !window.aniAuto.state.busy);
+    assert.match(await page.locator(`${panel} [data-status]`).textContent(), /正在手动操作页面/);
+    assert.deepEqual(errors, []);
+  } finally { await context.close(); }
+});
+
 test('anime userscript opens existing inventory through native controls', { timeout: 120_000 }, async t => {
   const browser = await chromium.launch({ channel: 'chrome', headless: true });
   t.after(() => browser.close());
