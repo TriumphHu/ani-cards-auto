@@ -54,6 +54,11 @@ test('anime userscript supports mobile panel dragging', { timeout: 30_000 }, asy
     const rect = document.querySelector('#ani-auto-panel').getBoundingClientRect();
     return rect.left >= -0.5 && rect.top >= -0.5 && rect.right <= innerWidth + 0.5 && rect.bottom <= innerHeight + 0.5;
   }, undefined, { timeout: 3000 });
+  const compact = async page => {
+    const rect = await page.locator(panel).boundingBox();
+    assert.ok(rect.width <= 100 && rect.height <= 50, `collapsed mobile panel must fit 100 × 50: ${JSON.stringify(rect)}`);
+    assert.equal((await page.locator(`${panel} summary`).innerText()).trim(), '助手', 'collapsed title must show only the short label');
+  };
   const dragTo = async (page, client, x, y) => {
     const rect = await page.locator(`${panel} summary`).boundingBox();
     const start = { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
@@ -72,11 +77,13 @@ test('anime userscript supports mobile panel dragging', { timeout: 30_000 }, asy
       const client = await context.newCDPSession(page);
       const summary = page.locator(`${panel} summary`);
       assert.equal(await page.locator(panel).evaluate(element => element.open), false);
+      await compact(page);
       const before = await page.locator(panel).boundingBox();
       await dragTo(page, client, 40, 450);
       const after = await page.locator(panel).boundingBox();
       assert.ok(Math.abs(after.x - before.x) > 20 || Math.abs(after.y - before.y) > 20, 'a real touch drag must move the panel');
       assert.equal(await page.locator(panel).evaluate(element => element.open), false, 'dragging must not expand the panel');
+      await compact(page);
       assert.equal(await page.evaluate(() => scrollY), 0, 'dragging the handle must not scroll the page');
       for (const [x, y] of [[1, 1], [389, 843]]) {
         await dragTo(page, client, x, y);
@@ -84,16 +91,22 @@ test('anime userscript supports mobile panel dragging', { timeout: 30_000 }, asy
       }
       await summary.tap();
       assert.equal(await page.locator(panel).evaluate(element => element.open), true, 'a tap must expand after dragging');
+      assert.equal(Math.round((await page.locator(panel).boundingBox()).width), 280, 'expansion must restore the full panel width');
       await inside(page);
       await page.setViewportSize({ width: 320, height: 568 });
       await inside(page);
       await page.locator(`${panel} [data-name]`).fill('手机测试');
       for (const selector of ['[data-name]', '[data-start]', '[data-stop]']) {
-        const rect = await page.locator(`${panel} ${selector}`).boundingBox();
+        const control = page.locator(`${panel} ${selector}`);
+        await control.scrollIntoViewIfNeeded();
+        const rect = await control.boundingBox();
         assert.ok(rect && rect.x >= 0 && rect.y >= 0 && rect.x + rect.width <= 320.5 && rect.y + rect.height <= 568.5, `${selector} must remain reachable`);
       }
+      await summary.scrollIntoViewIfNeeded();
       await summary.tap();
       assert.equal(await page.locator(panel).evaluate(element => element.open), false, 'a tap must still collapse');
+      await compact(page);
+      await inside(page);
       assert.deepEqual(await events(page), []);
       assert.deepEqual(errors, []);
     } finally { await context.close(); }
@@ -123,8 +136,11 @@ test('anime userscript supports mobile panel dragging', { timeout: 30_000 }, asy
     const { context, page } = await fixture(browser);
     try {
       assert.equal(await page.locator(panel).evaluate(element => element.open), true);
+      assert.equal(Math.round((await page.locator(panel).boundingBox()).width), 280, 'desktop expanded width must stay unchanged');
       await page.locator(`${panel} summary`).click();
       assert.equal(await page.locator(panel).evaluate(element => element.open), false);
+      assert.equal(Math.round((await page.locator(panel).boundingBox()).width), 280, 'desktop collapsed width must stay unchanged');
+      assert.match(await page.locator(`${panel} summary`).innerText(), /免费开包助手/);
       await page.locator(`${panel} summary`).click();
       assert.equal(await page.locator(panel).evaluate(element => element.open), true);
       assert.deepEqual(await events(page), []);
@@ -407,6 +423,194 @@ test('anime userscript opens existing inventory through native controls', { time
       assert.equal(await page.evaluate(() => window.fixture.inventory['base:1']), 12);
       assert.deepEqual(await events(page), []);
       assert.match(await page.locator(`${panel} [data-status]`).textContent(), /弹窗/);
+    } finally { await context.close(); }
+  });
+});
+
+test('anime userscript exchanges only an explicitly confirmed rarity plan', { timeout: 90_000 }, async t => {
+  const browser = await chromium.launch({ channel: 'chrome', headless: true });
+  t.after(() => browser.close());
+  const preview = async (page, tier = 4) => {
+    page.setDefaultTimeout(3000);
+    await page.locator(`${panel} [data-exchange-tier]`).selectOption(String(tier));
+    await page.locator(`${panel} [data-exchange-preview]`).click();
+    await page.waitForFunction(() => !window.aniAuto.state.busy);
+  };
+  const confirm = async page => {
+    await page.locator(`${panel} [data-exchange-confirm]`).click();
+    await page.waitForFunction(() => !window.aniAuto.state.busy);
+  };
+  const purchases = async page => (await events(page)).filter(value => value.startsWith('exchange:buy:'));
+
+  await t.test('previews all pages and a total price without spending or exposing hidden card names', async () => {
+    const exchangeCards = Array.from({ length: 30 }, (_, index) => ({ id: index + 1, tier: 4, name: '隐藏名字' + index }));
+    const { context, page, errors } = await fixture(browser, { exchangeCards, owned: ['30'], stardust: 40000 });
+    try {
+      await preview(page);
+      const text = await page.locator(`${panel} [data-exchange-status]`).textContent();
+      assert.match(text, /29/);
+      assert.match(text, /34,?800/);
+      assert.ok(!text.includes('隐藏名字'));
+      assert.match(await page.locator(`${panel} [data-exchange-confirm]`).textContent(), /29/);
+      assert.equal(await page.locator('#dialog').evaluate(element => element.open), false, 'confirmation must be reachable outside the native modal');
+      assert.ok((await events(page)).includes('picker:more'));
+      assert.deepEqual(await purchases(page), []);
+      assert.equal(await page.evaluate(() => window.fixture.state.stardust), 40000);
+      assert.deepEqual(errors, []);
+    } finally { await context.close(); }
+  });
+
+  for (const [tier, cost] of [[4, 1200], [3, 400], [2, 150]]) {
+    await t.test(`buys only affordable missing tier ${tier} cards through both native clicks`, async () => {
+      const exchangeCards = [{ id: 1, tier }, { id: 2, tier }, { id: 3, tier }, { id: 4, tier }, { id: 5, tier: tier === 4 ? 3 : 4 }];
+      const { context, page, errors } = await fixture(browser, { exchangeCards, owned: ['4'], stardust: cost * 2 });
+      try {
+        await preview(page, tier);
+        assert.match(await page.locator(`${panel} [data-exchange-confirm]`).textContent(), /2/);
+        await confirm(page);
+        assert.deepEqual(await purchases(page), [`exchange:buy:1:${cost}`, `exchange:buy:2:${cost}`],
+          await page.locator(`${panel} [data-exchange-status]`).textContent());
+        const log = await events(page);
+        assert.deepEqual(log.filter(value => value.startsWith('exchange:arm:')), ['exchange:arm:1', 'exchange:arm:2']);
+        assert.equal(log.filter(value => value === 'shopBack').length, 2);
+        assert.equal(await page.evaluate(() => window.fixture.state.stardust), 0);
+        assert.deepEqual(await page.evaluate(() => window.fixture.state.owned), ['4', '1', '2']);
+        assert.equal(await page.evaluate(() => window.fixture.state.draws), 0, 'direct exchanges must not count as opened packs');
+        assert.ok(!log.some(value => value.startsWith('forbidden:')));
+        assert.deepEqual(errors, []);
+      } finally { await context.close(); }
+    });
+  }
+
+  await t.test('does not offer a purchase when balance cannot afford one card', async () => {
+    const { context, page } = await fixture(browser, { exchangeCards: [{ id: 1, tier: 4 }], stardust: 1199 });
+    try {
+      await preview(page);
+      assert.equal(await page.locator(`${panel} [data-exchange-confirm]`).isDisabled(), true);
+      assert.match(await page.locator(`${panel} [data-exchange-status]`).textContent(), /不足/);
+      assert.deepEqual(await purchases(page), []);
+      assert.equal(await page.evaluate(() => window.fixture.state.stardust), 1199);
+    } finally { await context.close(); }
+  });
+
+  await t.test('continues after an upgrade interrupts the first exchange result', async () => {
+    const { context, page, errors } = await fixture(browser, {
+      exchangeCards: [{ id: 1, tier: 4 }, { id: 2, tier: 4 }], stardust: 2400, upgradeOnExchange: true
+    });
+    try {
+      await preview(page);
+      await confirm(page);
+      const log = await events(page);
+      assert.deepEqual(await purchases(page), ['exchange:buy:1:1200', 'exchange:buy:2:1200']);
+      assert.ok(log.indexOf('upgrade:closed') > log.indexOf('upgrade:shown'));
+      assert.ok(log.indexOf('exchange:arm:2') > log.indexOf('upgrade:closed'));
+      assert.ok(!log.some(value => value.startsWith('blocked:')));
+      assert.equal(await page.evaluate(() => window.fixture.state.stardust), 0);
+      assert.deepEqual(errors, []);
+    } finally { await context.close(); }
+  });
+
+  await t.test('does not offer confirmation when the selected rarity is already complete', async () => {
+    const { context, page } = await fixture(browser, { exchangeCards: [{ id: 1, tier: 4 }], owned: ['1'], stardust: 2400 });
+    try {
+      await preview(page);
+      assert.equal(await page.locator(`${panel} [data-exchange-confirm]`).isDisabled(), true);
+      assert.match(await page.locator(`${panel} [data-exchange-status]`).textContent(), /全部拥有|无需兑换/);
+      assert.deepEqual(await purchases(page), []);
+    } finally { await context.close(); }
+  });
+
+  await t.test('changing rarity invalidates the previous confirmation until another preview', async () => {
+    const { context, page } = await fixture(browser, { exchangeCards: [{ id: 1, tier: 4 }, { id: 2, tier: 3 }], stardust: 2400 });
+    try {
+      await preview(page);
+      assert.equal(await page.locator(`${panel} [data-exchange-confirm]`).isDisabled(), false);
+      await page.locator(`${panel} [data-exchange-tier]`).selectOption('3');
+      assert.equal(await page.locator(`${panel} [data-exchange-confirm]`).isDisabled(), true);
+      await preview(page, 3);
+      await confirm(page);
+      assert.deepEqual(await purchases(page), ['exchange:buy:2:400']);
+      assert.equal(await page.evaluate(() => window.fixture.state.stardust), 2000);
+    } finally { await context.close(); }
+  });
+
+  await t.test('stops if a displayed price changes after arming and before spending', async () => {
+    const { context, page } = await fixture(browser, { exchangeCards: [{ id: 1, tier: 4 }], stardust: 2400 });
+    try {
+      await preview(page);
+      await page.locator(`${panel} [data-exchange-confirm]`).click();
+      await page.waitForFunction(() => window.fixture.events.includes('exchange:arm:1'));
+      await page.evaluate(() => { document.querySelector('#pickList [data-buy="1"]').dataset.cost = '1201'; });
+      await page.waitForFunction(() => !window.aniAuto.state.busy);
+      assert.deepEqual(await purchases(page), []);
+      assert.equal(await page.evaluate(() => window.fixture.state.stardust), 2400);
+      assert.match(await page.locator(`${panel} [data-exchange-status]`).textContent(), /价格|变化|重新/);
+    } finally { await context.close(); }
+  });
+
+  await t.test('requires a fresh preview when the balance changes before confirmation', async () => {
+    const { context, page } = await fixture(browser, { exchangeCards: [{ id: 1, tier: 4 }], stardust: 2400 });
+    try {
+      await preview(page);
+      await page.evaluate(() => { window.fixture.state.stardust = 2399; window.fixture.render(); });
+      await confirm(page);
+      assert.deepEqual(await purchases(page), []);
+      assert.equal(await page.evaluate(() => window.fixture.state.stardust), 2399);
+      assert.match(await page.locator(`${panel} [data-exchange-status]`).textContent(), /变化|余额|重新/);
+    } finally { await context.close(); }
+  });
+
+  await t.test('stops before buying when a planned card price changes', async () => {
+    const { context, page } = await fixture(browser, { exchangeCards: [{ id: 1, tier: 4 }], stardust: 2400 });
+    try {
+      await preview(page);
+      await page.evaluate(() => { window.fixture.cards[0].cost = 1201; });
+      await confirm(page);
+      assert.deepEqual(await purchases(page), []);
+      assert.equal(await page.evaluate(() => window.fixture.state.stardust), 2400);
+      assert.match(await page.locator(`${panel} [data-exchange-status]`).textContent(), /价格|变化|重新/);
+    } finally { await context.close(); }
+  });
+
+  await t.test('keeps newly missing cards outside the confirmed list', async () => {
+    const { context, page } = await fixture(browser, { exchangeCards: [{ id: 1, tier: 4 }], stardust: 3600 });
+    try {
+      await preview(page);
+      await page.evaluate(() => { window.fixture.cards.push({ id: '2', tier: 4 }); });
+      await confirm(page);
+      assert.deepEqual(await purchases(page), ['exchange:buy:1:1200']);
+      assert.equal(await page.evaluate(() => window.fixture.state.stardust), 2400);
+    } finally { await context.close(); }
+  });
+
+  for (const manual of [false, true]) {
+    await t.test(`${manual ? 'manual interaction pauses' : 'stop cancels'} between arming and spending`, async () => {
+      const { context, page } = await fixture(browser, { exchangeCards: [{ id: 1, tier: 4 }], stardust: 2400 });
+      try {
+        await preview(page);
+        await page.locator(`${panel} [data-exchange-confirm]`).click();
+        await page.waitForFunction(() => window.fixture.events.includes('exchange:arm:1'));
+        if (manual) await page.locator('#dialog [data-pick-tier="3"]').click();
+        else await page.locator('#dialog [data-exchange-stop]').click();
+        await page.waitForFunction(() => !window.aniAuto.state.busy);
+        const log = await events(page);
+        assert.deepEqual(await purchases(page), []);
+        assert.equal(await page.evaluate(() => window.fixture.state.stardust), 2400);
+        await page.waitForTimeout(400);
+        assert.deepEqual(await events(page), log);
+      } finally { await context.close(); }
+    });
+  }
+
+  await t.test('ordinary automatic opening never spends an existing exchange preview', async () => {
+    const { context, page } = await fixture(browser, { inventory: { 'base:1': 9 }, exchangeCards: [{ id: 1, tier: 4 }], stardust: 2400 });
+    try {
+      await preview(page);
+      await start(page); await idle(page); await stop(page);
+      assert.deepEqual(await purchases(page), []);
+      assert.equal(await page.evaluate(() => window.fixture.state.stardust), 2400);
+      assert.equal(await page.evaluate(() => window.fixture.inventory['base:1']), 9);
+      assert.ok(!(await events(page)).some(value => value.startsWith('exchange:arm:')));
     } finally { await context.close(); }
   });
 });

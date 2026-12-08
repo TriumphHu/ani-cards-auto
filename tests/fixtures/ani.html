@@ -15,7 +15,7 @@
   <div id="marketFree"><button data-free disabled>已领取</button></div>
   <div id="baseOffer"><button data-base disabled>已领取</button></div>
   <div id="marketGrid"><button data-claim="0" disabled>已领取</button></div>
-  <div id="marketShop"><button data-shop="random">随机十连 100 星辰</button><button data-open="picker">自选单抽</button></div>
+  <div id="marketShop"><button data-shop="random">随机十连 100 星辰</button><button data-open="cards">指定兑换</button></div>
 </section>
 <section id="gridView" hidden>
   <h2 id="tenTitle">十连</h2><div id="tenCards"></div>
@@ -41,7 +41,12 @@
   }
   const inventory = { ...(options.inventory || { 'base:1': 0 }) };
   const events = [];
-  const state = { current: options.current || Object.keys(inventory).find(key => inventory[key] > 0) || 'base:1', draws: options.draws || 0, chests: options.chests || 0 };
+  const state = { current: options.current || Object.keys(inventory).find(key => inventory[key] > 0) || 'base:1', draws: options.draws || 0, chests: options.chests || 0, stardust: options.stardust ?? 9999, owned: [...(options.owned || [])] };
+  const cards = (options.exchangeCards || []).map(card => ({ ...card, id: String(card.id) }));
+  const grades = ['N', 'R', 'SR', 'SSR', 'UR'];
+  const prices = [20, 50, 150, 400, 1200];
+  let picker = null;
+  let shopResult = false;
   let remainingCards = 0;
   let skipInterrupted = false;
   let pastName = '';
@@ -51,7 +56,7 @@
   const label = key => key === 'base:1' ? '基础包' : named(key) ? '同名之缘包' : '稀有包';
   const format = value => value.toLocaleString('zh-CN');
   function store() {
-    localStorage.setItem('anime-archive-1', JSON.stringify({ currentPack: state.current, packs: inventory, draws: state.draws, level: { lv: 1 } }));
+    localStorage.setItem('anime-archive-1', JSON.stringify({ currentPack: state.current, packs: inventory, draws: state.draws, keys: state.owned, stardust: state.stardust, level: { lv: 1 } }));
   }
   function show(view) {
     for (const name of ['home', 'market', 'grid', 'result', 'binder', 'trophy']) byId(`${name}View`).hidden = name !== view;
@@ -62,7 +67,7 @@
     const count = inventory[state.current] || 0;
     byId('pileCount').textContent = '×' + format(count);
     byId('stage').classList.toggle('no-packs', count < 1);
-    byId('homeCount').innerHTML = `已开启 <strong>${format(state.draws)}</strong> 包<span class="home-stardust"><b data-stardust>9,999</b> 星辰</span>`;
+    byId('homeCount').innerHTML = `已开启 <strong>${format(state.draws)}</strong> 包<span class="home-stardust"><b data-stardust>${format(state.stardust)}</b> 星辰</span>`;
     byId('chestBadge').textContent = state.chests;
     byId('chestBadge').hidden = !state.chests;
     byId('baseTen').hidden = count < 10 || cardsIn(state.current) >= 10 || named(state.current);
@@ -72,6 +77,39 @@
     byId('tray').innerHTML = Object.entries(inventory).filter(([key, amount]) => key !== state.current && amount > 0)
       .map(([key, amount]) => `<button data-pack="${key}" aria-label="${label(key)} ${cardsIn(key)}张"><canvas data-mini="${key}"></canvas><b class="tray-count">×${format(amount)}</b></button>`).join('');
     byId('tenMode').hidden = cardsIn(state.current) !== 10 || !count;
+    renderBalances();
+  }
+  function renderBalances() {
+    for (const el of document.querySelectorAll('[data-stardust]')) el.textContent = format(state.stardust);
+    for (const button of document.querySelectorAll('button[data-cost]')) button.disabled = Number(button.dataset.cost) > state.stardust;
+  }
+  function renderPicker(append = false) {
+    if (!picker || !byId('dialog').open) return;
+    const rows = cards.filter(card => !state.owned.includes(card.id) &&
+      (picker.tier === null || card.tier === picker.tier) &&
+      (!picker.query || `${card.work || ''} ${card.tier < 3 ? card.name || '' : ''}`.includes(picker.query)));
+    const list = byId('pickList');
+    const from = append ? list.children.length : 0;
+    const html = rows.slice(from, picker.shown).map(card => {
+      const cost = card.cost ?? prices[card.tier];
+      return `<div class="pick-card rarity-frame ${grades[card.tier]}"><span class="rarity ${grades[card.tier]}">${grades[card.tier]}</span><b class="pc-name">${card.tier >= 3 ? '???' : card.name || '角色' + card.id}</b><small class="pc-work">${card.work || '作品' + card.id}</small><button type="button" class="claim pick-buy" data-buy="${card.id}" data-cost="${cost}">${format(cost)}</button></div>`;
+    }).join('') || '<p class="empty pick-empty">这一档的卡都已拥有</p>';
+    if (append) list.insertAdjacentHTML('beforeend', html);
+    else list.innerHTML = html;
+    byId('pickCount').textContent = rows.length ? `${format(rows.length)} 张未拥有` : '';
+    byId('pickMore').hidden = rows.length <= picker.shown;
+    renderBalances();
+  }
+  function openPicker() {
+    picker = { tier: null, query: '', shown: 24 };
+    events.push('picker:open');
+    byId('dialogTitle').textContent = '指定兑换';
+    byId('dialogBody').innerHTML = '<input type="search" id="pickSearch"><b data-stardust></b>' +
+      '<div class="pick-tiers">' + [null, 4, 3, 2, 1, 0].map(tier => `<button type="button" data-pick-tier="${tier ?? ''}" aria-pressed="${tier === null}">${tier === null ? '全部' : grades[tier]}</button>`).join('') +
+      '</div><p id="pickCount"></p><div class="pick-cards" id="pickList"></div><button type="button" id="pickMore" hidden>显示更多</button>';
+    byId('dialog').classList.add('picker');
+    byId('dialog').showModal();
+    renderPicker();
   }
   function nextPack() {
     if (!inventory[state.current]) state.current = Object.keys(inventory).find(key => inventory[key] > 0) || 'base:1';
@@ -96,6 +134,9 @@
     render();
     if (mode === 'batch' || cardsIn(key) === 10) grid();
     else {
+      shopResult = false;
+      byId('againButton').hidden = false;
+      byId('resultBack').style.visibility = 'hidden';
       remainingCards = cardsIn(key);
       byId('personCard').textContent = `卡片 ${state.draws}:1`;
       byId('againLabel').textContent = remainingCards > 1 ? '下一张' : '下一包';
@@ -111,7 +152,40 @@
     if (id === 'marketButton') { events.push('market'); show('market'); return; }
     if (id === 'homeButton') { events.push('home'); nextPack(); return; }
     if (id === 'binderButton' || id === 'trophyButton') { events.push(id); show(id === 'binderButton' ? 'binder' : 'trophy'); return; }
+    if (button.matches('#marketShop [data-open="cards"]')) { openPicker(); return; }
     if (id === 'allOpen' || id === 'tenAgain' || 'shop' in button.dataset || 'open' in button.dataset) { events.push(`forbidden:${id || Object.keys(button.dataset)[0]}`); return; }
+    if (picker && button.closest('#dialog')) {
+      if ('pickTier' in button.dataset) {
+        picker.tier = button.dataset.pickTier === '' ? null : Number(button.dataset.pickTier);
+        picker.shown = 24;
+        events.push('picker:tier:' + button.dataset.pickTier);
+        for (const tier of document.querySelectorAll('[data-pick-tier]')) tier.setAttribute('aria-pressed', String(tier === button));
+        renderPicker(); return;
+      }
+      if (id === 'pickMore') { events.push('picker:more'); picker.shown += 24; renderPicker(true); return; }
+      if ('buy' in button.dataset) {
+        const card = cards.find(card => card.id === button.dataset.buy);
+        const cost = card.cost ?? prices[card.tier];
+        if (state.owned.includes(card.id) || state.stardust < cost) { renderPicker(); return; }
+        if (!button.classList.contains('armed')) {
+          for (const armed of byId('pickList').querySelectorAll('.armed')) armed.classList.remove('armed');
+          button.classList.add('armed'); button.textContent = '确认兑换';
+          events.push('exchange:arm:' + card.id); return;
+        }
+        state.stardust -= cost; state.owned.push(card.id);
+        events.push(`exchange:buy:${card.id}:${cost}`);
+        render();
+        byId('dialog').close();
+        shopResult = true;
+        byId('againButton').hidden = true;
+        byId('resultBack').style.visibility = '';
+        byId('resultBack').textContent = '返回商店';
+        byId('personCard').textContent = card.name || '角色' + card.id;
+        show('result');
+        if (options.upgradeOnExchange && events.filter(value => value.startsWith('exchange:buy:')).length === 1) upgrade();
+        return;
+      }
+    }
     if (button.matches('#dialog [data-past]')) {
       const name = byId('pastInput').value.trim();
       events.push(`name-submit:${state.current}:${name}`);
@@ -178,7 +252,11 @@
       else { byId('personCard').textContent = `卡片 ${state.draws}:${cardsIn(state.current) - remainingCards + 1}`; byId('againLabel').textContent = remainingCards > 1 ? '下一张' : '下一包'; }
       return;
     }
-    if (id === 'resultBack') { events.push('resultBack'); nextPack(); return; }
+    if (id === 'resultBack') {
+      if (shopResult) { events.push('shopBack'); shopResult = false; show('market'); }
+      else { events.push('resultBack'); nextPack(); }
+      return;
+    }
     if (id === 'tenSkip') {
       events.push('skip');
       if (options.upgradeOnSkip && !skipInterrupted) { skipInterrupted = true; upgrade(); return; }
@@ -186,12 +264,16 @@
     }
     if (id === 'tenBack') { events.push('gridBack'); nextPack(); }
   });
+  byId('dialog').addEventListener('input', event => {
+    if (picker && event.target.id === 'pickSearch') { picker.query = event.target.value; picker.shown = 24; renderPicker(); }
+  });
+  byId('dialog').addEventListener('close', () => { picker = null; byId('dialog').classList.remove('picker'); });
   for (const type of options.free || []) {
     const button = document.querySelector(`[data-${type}]`);
     button.disabled = false;
     button.innerHTML = type === 'claim' ? '领取' : '免费领取<i class="entry-badge">1</i>';
   }
-  window.fixture = { inventory, events, state, render, show, upgrade };
+  window.fixture = { inventory, events, state, cards, render, renderPicker, show, upgrade };
   render();
 })();
 </script>
