@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         四万分之一 · 免费开包助手（预览版）
 // @namespace    https://github.com/TriumphHu/ani-cards-auto
-// @version      0.2.0
+// @version      0.2.1
 // @description  自动领取免费卡包和宝箱，支持名字包和基础包免费连开；可单独确认批量兑换未拥有卡。
 // @match        https://ani.linxy.dev/*
 // @run-at       document-idle
@@ -107,7 +107,7 @@
   panel.id = 'ani-auto-panel';
   panel.open = !window.matchMedia('(max-width: 600px)').matches;
   panel.setAttribute('aria-label', '免费开包助手');
-  panel.innerHTML = '<summary><span data-mini-title>助手</span><span data-full-title>免费开包助手 <small style="display:inline">v0.2.0 预览</small></span></summary>' +
+  panel.innerHTML = '<summary><span data-mini-title>助手</span><span data-full-title>免费开包助手 <small style="display:inline">v0.2.1 预览</small></span></summary>' +
     '<div data-status role="status" aria-live="polite">准备就绪，点击开始</div><div data-counts></div>' +
     '<label>卡包名字（可选）<input type="text" data-name maxlength="20" autocomplete="off" placeholder="同名包需包含汉字"></label>' +
     '<div class="ani-actions"><button type="button" data-start>开始</button>' +
@@ -281,6 +281,7 @@
       click($('#marketButton'));
       await exchangeWait(() => visible($('#marketView')), '打开市场');
     }
+    await exchangeWait(() => ready($('#marketShop button[data-open="cards"]')), '等待指定兑换按钮');
     click($('#marketShop button[data-open="cards"]'));
     await exchangeWait(cardPicker, '打开指定兑换');
     const button = document.createElement('button');

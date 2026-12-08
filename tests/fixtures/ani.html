@@ -2,7 +2,12 @@
 <html lang="zh-CN">
 <meta charset="utf-8">
 <title>Anime archive opener fixture</title>
-<style>[hidden] { display: none !important; } button { min-height: 32px; }</style>
+<style>
+  [hidden] { display: none !important; }
+  button { min-height: 32px; }
+  .shop-pick { animation: offer-in .55s calc(var(--i, 0) * 50ms) var(--ease, ease) both; }
+  @keyframes offer-in { from { opacity: 0; transform: translateY(16px); } }
+</style>
 <body data-screen="home">
 <section id="homeView">
   <button id="levelChest">宝箱 <b id="chestBadge">0</b></button>
@@ -15,7 +20,7 @@
   <div id="marketFree"><button data-free disabled>已领取</button></div>
   <div id="baseOffer"><button data-base disabled>已领取</button></div>
   <div id="marketGrid"><button data-claim="0" disabled>已领取</button></div>
-  <div id="marketShop"><button data-shop="random">随机十连 100 星辰</button><button data-open="cards">指定兑换</button></div>
+  <div id="marketShop"><button data-shop="random">随机十连 100 星辰</button><button class="shop-pick" data-open="cards" style="--i:5">指定兑换</button></div>
 </section>
 <section id="gridView" hidden>
   <h2 id="tenTitle">十连</h2><div id="tenCards"></div>

@@ -427,6 +427,53 @@ test('anime userscript opens existing inventory through native controls', { time
   });
 });
 
+test('exchange preview from home waits for the native market entrance animation', { timeout: 15_000 }, async t => {
+  const browser = await chromium.launch({ channel: 'chrome', headless: true });
+  t.after(() => browser.close());
+  const { context, page, errors } = await fixture(browser, {
+    exchangeCards: [{ id: 1, tier: 4 }, { id: 2, tier: 4 }], stardust: 2400
+  });
+  try {
+    await page.locator(`${panel} [data-exchange-preview]`).click();
+    await page.waitForFunction(() => !window.aniAuto.state.busy);
+    const log = await events(page);
+    assert.equal(await page.locator(`${panel} [data-exchange-confirm]`).isDisabled(), false,
+      await page.locator(`${panel} [data-exchange-status]`).textContent());
+    assert.match(await page.locator(`${panel} [data-exchange-confirm]`).textContent(), /2/);
+    assert.ok(log.includes('picker:open'));
+    assert.deepEqual(log.filter(value => value.startsWith('exchange:buy:')), []);
+    assert.equal(await page.evaluate(() => window.fixture.state.stardust), 2400);
+    assert.deepEqual(errors, []);
+  } finally { await context.close(); }
+});
+
+test('exchange continues after each native market entrance animation', { timeout: 15_000 }, async t => {
+  const browser = await chromium.launch({ channel: 'chrome', headless: true });
+  t.after(() => browser.close());
+  const { context, page, errors } = await fixture(browser, {
+    exchangeCards: [{ id: 1, tier: 4 }, { id: 2, tier: 4 }], stardust: 2400
+  });
+  try {
+    await page.locator('#marketButton').click();
+    await page.locator('#marketShop [data-open="cards"]').evaluate(async element => {
+      await Promise.all(element.getAnimations().map(animation => animation.finished));
+    });
+    await page.locator(`${panel} [data-exchange-preview]`).click();
+    await page.waitForFunction(() => !window.aniAuto.state.busy);
+    assert.equal(await page.locator(`${panel} [data-exchange-confirm]`).isDisabled(), false,
+      await page.locator(`${panel} [data-exchange-status]`).textContent());
+    await page.locator(`${panel} [data-exchange-confirm]`).click();
+    await page.waitForFunction(() => !window.aniAuto.state.busy);
+    const log = await events(page);
+    assert.deepEqual(log.filter(value => value.startsWith('exchange:buy:')),
+      ['exchange:buy:1:1200', 'exchange:buy:2:1200'],
+      await page.locator(`${panel} [data-exchange-status]`).textContent());
+    assert.equal(log.filter(value => value === 'shopBack').length, 2);
+    assert.equal(await page.evaluate(() => window.fixture.state.stardust), 0);
+    assert.deepEqual(errors, []);
+  } finally { await context.close(); }
+});
+
 test('anime userscript exchanges only an explicitly confirmed rarity plan', { timeout: 90_000 }, async t => {
   const browser = await chromium.launch({ channel: 'chrome', headless: true });
   t.after(() => browser.close());
