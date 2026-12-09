@@ -540,31 +540,35 @@ test('anime userscript exchanges only an explicitly confirmed rarity plan', { ti
   };
   const purchases = async page => (await events(page)).filter(value => value.startsWith('exchange:buy:'));
 
-  await t.test('previews all pages and a total price without spending or exposing hidden card names', async () => {
-    const exchangeCards = Array.from({ length: 30 }, (_, index) => ({ id: index + 1, tier: 4, name: '隐藏名字' + index }));
-    const { context, page, errors } = await fixture(browser, { exchangeCards, owned: ['30'], stardust: 40000 });
-    try {
-      await preview(page);
-      const text = await page.locator(`${panel} [data-exchange-status]`).textContent();
-      assert.match(text, /29/);
-      assert.match(text, /34,?800/);
-      assert.ok(!text.includes('隐藏名字'));
-      assert.match(await page.locator(`${panel} [data-exchange-confirm]`).textContent(), /29/);
-      assert.equal(await page.locator('#dialog').evaluate(element => element.open), false, 'confirmation must be reachable outside the native modal');
-      assert.ok((await events(page)).includes('picker:more'));
-      assert.deepEqual(await purchases(page), []);
-      assert.equal(await page.evaluate(() => window.fixture.state.stardust), 40000);
-      assert.deepEqual(errors, []);
-    } finally { await context.close(); }
-  });
+  for (const [tier, cost] of [[4, 1200], [1, 50], [0, 20]]) {
+    await t.test(`previews all tier ${tier} pages and a total price without spending or exposing card names`, async () => {
+      const exchangeCards = Array.from({ length: 30 }, (_, index) => ({ id: index + 1, tier, name: '隐藏名字' + index }));
+      const { context, page, errors } = await fixture(browser, { exchangeCards, owned: ['30'], stardust: 40000 });
+      try {
+        await preview(page, tier);
+        const text = await page.locator(`${panel} [data-exchange-status]`).textContent();
+        assert.match(text, /29/);
+        assert.ok(text.includes((29 * cost).toLocaleString('en-US')));
+        assert.ok(!text.includes('隐藏名字'));
+        assert.match(await page.locator(`${panel} [data-exchange-confirm]`).textContent(), /29/);
+        assert.equal(await page.locator('#dialog').evaluate(element => element.open), false, 'confirmation must be reachable outside the native modal');
+        assert.ok((await events(page)).includes('picker:more'));
+        assert.deepEqual(await purchases(page), []);
+        assert.equal(await page.evaluate(() => window.fixture.state.stardust), 40000);
+        assert.deepEqual(errors, []);
+      } finally { await context.close(); }
+    });
+  }
 
-  for (const [tier, cost] of [[4, 1200], [3, 400], [2, 150]]) {
+  for (const [tier, cost] of [[4, 1200], [3, 400], [2, 150], [1, 50], [0, 20]]) {
     await t.test(`buys only affordable missing tier ${tier} cards through both native clicks`, async () => {
       const exchangeCards = [{ id: 1, tier }, { id: 2, tier }, { id: 3, tier }, { id: 4, tier }, { id: 5, tier: tier === 4 ? 3 : 4 }];
       const { context, page, errors } = await fixture(browser, { exchangeCards, owned: ['4'], stardust: cost * 2 });
       try {
         await preview(page, tier);
-        assert.match(await page.locator(`${panel} [data-exchange-confirm]`).textContent(), /2/);
+        assert.equal(await page.locator(`${panel} [data-exchange-confirm]`).textContent(), `确认兑换 2 张 · ${(cost * 2).toLocaleString('en-US')} 星尘`);
+        assert.deepEqual(await purchases(page), [], 'preview must not spend any stardust');
+        assert.equal(await page.evaluate(() => window.fixture.state.stardust), cost * 2);
         await confirm(page);
         assert.deepEqual(await purchases(page), [`exchange:buy:1:${cost}`, `exchange:buy:2:${cost}`],
           await page.locator(`${panel} [data-exchange-status]`).textContent());

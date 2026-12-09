@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         四万分之一 · 免费开包助手（预览版）
 // @namespace    https://github.com/TriumphHu/ani-cards-auto
-// @version      0.2.2
+// @version      0.2.3
 // @description  自动领取免费卡包和宝箱，支持名字包和基础包免费连开；可单独确认批量兑换未拥有卡。
 // @match        https://ani.linxy.dev/*
 // @run-at       document-idle
@@ -66,7 +66,7 @@
   let lastMarketCheck = 0;
   let emptyMarketBadge = 0;
   let exchangePlan = null;
-  const exchangeTiers = { 4: 'UR', 3: 'SSR', 2: 'SR' };
+  const exchangeTiers = { 4: 'UR', 3: 'SSR', 2: 'SR', 1: 'R', 0: 'N' };
 
   const style = document.createElement('style');
   style.id = 'ani-auto-style';
@@ -107,14 +107,14 @@
   panel.id = 'ani-auto-panel';
   panel.open = !window.matchMedia('(max-width: 600px)').matches;
   panel.setAttribute('aria-label', '免费开包助手');
-  panel.innerHTML = '<summary><span data-mini-title>助手</span><span data-full-title>免费开包助手 <small style="display:inline">v0.2.2 预览</small></span></summary>' +
+  panel.innerHTML = '<summary><span data-mini-title>助手</span><span data-full-title>免费开包助手 <small style="display:inline">v0.2.3 预览</small></span></summary>' +
     '<div data-status role="status" aria-live="polite">准备就绪，点击开始</div><div data-counts></div>' +
     '<label>卡包名字（可选）<input type="text" data-name maxlength="20" autocomplete="off" placeholder="同名包需包含汉字"></label>' +
     '<div class="ani-actions"><button type="button" data-start>开始</button>' +
     '<button type="button" data-stop disabled>停止</button></div>' +
     '<small>手机可拖动标题调整位置。填写名字后自动开同名之缘包和前世回忆包，留空则保留。基础包不足 10 包保留，满 10 包按原生数量免费连开。手动操作页面时自动暂停。</small>' +
     '<div class="ani-exchange"><b>批量指定兑换 · 消耗星尘</b>' +
-    '<label>仅兑换未拥有的<select data-exchange-tier aria-label="兑换稀有度"><option value="4">UR</option><option value="3">SSR</option><option value="2">SR</option></select></label>' +
+    '<label>仅兑换未拥有的<select data-exchange-tier aria-label="兑换稀有度"><option value="4">UR</option><option value="3">SSR</option><option value="2">SR</option><option value="1">R</option><option value="0">N</option></select></label>' +
     '<button type="button" data-exchange-preview>预览兑换数量和总价</button>' +
     '<div data-exchange-status role="status" aria-live="polite">自动开包不使用星尘。兑换需单独预览并确认。</div>' +
     '<button type="button" data-exchange-confirm disabled>请先预览</button></div>';
@@ -312,7 +312,7 @@
   }
   async function previewExchange() {
     const tier = panel.querySelector('[data-exchange-tier]').value;
-    if (!Object.hasOwn(exchangeTiers, tier)) throw new Error('请选择 UR、SSR 或 SR。');
+    if (!Object.hasOwn(exchangeTiers, tier)) throw new Error('请选择 UR、SSR、SR、R 或 N。');
     exchangeStatus(`正在预览未拥有的 ${exchangeTiers[tier]}，不消耗星尘`);
     await openCardPicker(tier);
     const missing = number($('#pickCount')), funds = balance();
